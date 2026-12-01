@@ -21,6 +21,9 @@ env:
 jobs:
   build-android:
     runs-on: ubuntu-24.04
+    env:
+      # Exposed at job level because `secrets` is not available in a step `if:`.
+      HAS_RELEASE_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -64,7 +67,7 @@ jobs:
       # signed with a different identity and cannot update the previous one.
       # Drop these two steps once ANDROID_KEYSTORE_BASE64 exists.
       - name: Restore fallback signing key
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 == '' }}
+        if: env.HAS_RELEASE_KEY != 'true'
         uses: actions/cache/restore@v4
         with:
           path: signing/.omit-fallback.jks
@@ -103,7 +106,7 @@ jobs:
 
 
       - name: Save fallback signing key
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 == '' }}
+        if: env.HAS_RELEASE_KEY != 'true'
         uses: actions/cache/save@v4
         with:
           path: signing/.omit-fallback.jks
