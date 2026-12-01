@@ -132,8 +132,14 @@ if [ ! -f "$KEYSTORE" ]; then
     # the previous one. Derive one deterministic key instead (and cache it in the
     # workspace) so post-boot CI runs keep updating each other.
     KEYSTORE="${EPHEMERAL_KEYSTORE:-$WORK_DIR/omit-ephemeral.jks}"
-    KS_PASS="${KS_PASS:-omit2026}"
-    KEY_PASS="${KEY_PASS:-omit2026}"
+    # Throwaway password: this fallback key is disposable and must never share
+    # credentials with the real release key.
+    KS_PASS="${KS_PASS:-local-fallback-only}"
+    KEY_PASS="${KEY_PASS:-local-fallback-only}"
+    if [ -f "$KEYSTORE" ] && ! "$KEYTOOL" -list -keystore "$KEYSTORE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+      # An older fallback key was created with a different password; rebuild it.
+      rm -f "$KEYSTORE"
+    fi
     if [ ! -f "$KEYSTORE" ]; then
       mkdir -p "$(dirname "$KEYSTORE")"
       echo "      WARNING: no release keystore; using a deterministic fallback key."

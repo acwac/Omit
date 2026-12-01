@@ -13,8 +13,8 @@ A permanent keypair was generated for this project and is **not** committed
 | Secret | Value |
 | --- | --- |
 | `ANDROID_KEYSTORE_BASE64` | base64 of `signing/omit-release.jks` (single line) |
-| `ANDROID_KEYSTORE_PASSWORD` | `omit2026` |
-| `ANDROID_KEY_PASSWORD` | `omit2026` |
+| `ANDROID_KEYSTORE_PASSWORD` | *(the keystore password - not recorded in this repo)* |
+| `ANDROID_KEY_PASSWORD` | *(the key password - not recorded in this repo)* |
 | `ANDROID_KEY_ALIAS` | `omit` |
 | `RELEASE_CERT_SHA256` | `26:1D:03:72:01:14:64:8D:74:4A:13:92:FD:07:7D:74:F0:93:C6:16:5D:14:5B:00:55:EA:49:01:B0:EE:9F:9F` |
 
@@ -33,10 +33,10 @@ valid until 2054.
 base64 -w0 signing/omit-release.jks
 
 # Passwords and alias used by the key as shipped
-keytool -list -v -keystore signing/omit-release.jks -storepass omit2026 -alias omit
+keytool -list -v -keystore signing/omit-release.jks -alias omit   # prompts for the password
 
 # The exact fingerprint string to paste into RELEASE_CERT_SHA256
-keytool -list -v -keystore signing/omit-release.jks -storepass omit2026 \
+keytool -list -v -keystore signing/omit-release.jks \
   -alias omit | grep 'SHA256:' | sed 's/.*SHA256: //'
 ```
 
@@ -53,7 +53,7 @@ ALLOW_EPHEMERAL_KEY=1 ./scripts/build_apk.sh dist-release/Omit.apk
 
 # real release key
 SIGNING_KEYSTORE=signing/omit-release.jks \
-SIGNING_STORE_PASS=omit2026 SIGNING_KEY_PASS=omit2026 SIGNING_KEY_ALIAS=omit \
+SIGNING_STORE_PASS=... SIGNING_KEY_PASS=... SIGNING_KEY_ALIAS=omit \
 ./scripts/build_apk.sh dist-release/Omit.apk
 ```
 
