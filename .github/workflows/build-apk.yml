@@ -53,6 +53,16 @@ jobs:
           npm ci
           npm run build
 
+      # The fallback key must survive between runs, otherwise the next build is
+      # signed with a different identity and cannot update the previous one.
+      # Drop these two steps once ANDROID_KEYSTORE_BASE64 exists.
+      - name: Restore fallback signing key
+        if: ${{ env.SIGNING_KEYSTORE_BASE64 == '' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: signing/.omit-fallback.jks
+          key: omit-fallback-signing-v1
+
       - name: Build Omit APK
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -73,7 +83,19 @@ jobs:
               exit 1
             fi
           fi
+          # Without the secret, reuse one fallback key across runs instead of
+          # minting a new identity every build (which makes every release
+          # un-installable over the previous one).
+          export EPHEMERAL_KEYSTORE="$PWD/signing/.omit-fallback.jks"
           ANDROID_SDK_ROOT="$ANDROID_HOME" KOTLIN_HOME="/opt/kotlin" ./scripts/build_apk.sh ./dist-release/Omit.apk
+
+
+      - name: Save fallback signing key
+        if: ${{ env.SIGNING_KEYSTORE_BASE64 == '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: signing/.omit-fallback.jks
+          key: omit-fallback-signing-v1
 
       - name: Upload Omit.apk Artifact
         uses: actions/upload-artifact@v7

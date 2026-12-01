@@ -415,3 +415,54 @@ green (the 3 `ERR_NAME_NOT_RESOLVED` entries in the parity test are a sandbox
 artifact and reproduce identically on pristine `main`), CI run `46637433182`
 all jobs green, and the published `downloads/Omit.apk` contains `keep-alive`,
 `notificationFingerprint` and an FGS type of specialUse only.
+
+## Burner polling, wake locks, activity log, and why updates said "not installed" (2.5.1)
+
+Four separate reports, four real causes:
+
+- **Burner refreshed every 6 s forever.** `setInterval(..., 6000)` had no
+  visibility check, so a locked screen with the Burner tab open kept polling.
+  `webView.pauseTimers()` only fires when the app is actually backgrounded, not
+  when the screen locks in the foreground. The timer now only exists while
+  `document.visibilityState === "visible"`, and resumes on return. Measured with
+  the old and new bundles: screen-off 12 s went from **2 fetches to 0**.
+  A manual refresh is also de-duplicated (UI `busyRef` + bridge
+  `burnerSyncBusy`) so taps cannot stack overlapping syncs.
+- **Every poll re-downloaded all 15 messages.** `fetchEmailInbox` fetched each
+  `/messages/{id}` body on every cycle (up to 15 extra HTTPS requests × 10/min).
+  Bodies are now cached per message id and only fetched once; the cache is pruned
+  to the ids still in the inbox. A steady inbox is now **1 request per poll**
+  instead of up to 16.
+- **`WAKE_LOCK` was declared and never used.** No code anywhere acquires a wake
+  lock, so the permission only ever hurt: it is what Android's battery UI keys
+  off, and it is what allowed `dataSync` to be declared at all (previous commit).
+  Removed. The service now declares `specialUse` only.
+- **Activity log defaulted ON**, so the 24/7 VPN service allocated a
+  `DnsLogEntry` with a timestamp for every DNS query even with the app closed.
+  Default is now OFF (`live_log_enabled=false`); the total/blocked/cached
+  counters are plain numbers and stay exact either way. Users can still turn the
+  per-query list on.
+
+**Why "update" failed on an existing install** - two independent blockers, both
+proven from the published artifacts:
+
+1. *Every build had a different signing key.* Six consecutive published APKs had
+   six different certificate fingerprints, because CI generated a throwaway key
+   per run. Android rejects that as "App not installed". The build script now
+   reuses a cached fallback keystore (`EPHEMERAL_KEYSTORE`) instead of minting a
+   new one, and the workflow persists it via `actions/cache`. This is still a
+   fallback: the real fix is the five repo secrets
+   (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+   `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`, `RELEASE_CERT_SHA256`), then
+   `REQUIRE_STABLE_SIGNING=1`.
+2. *`versionCode` never moved.* It was hardcoded `250` in the manifest while
+   `version.json` was the thing the updater compared against, so
+   `versionCode > installed` was never true. The manifest is now a placeholder:
+   `build_apk.sh` stamps `versionCode`/`versionName` from `version.json`
+   (`Stamping versionCode 251 (2.5.1) from version.json`), making version.json
+   the single source of truth. Bumped to 2.5.1 / 251, and the stale
+   "2.5.4" release note that contradicted the manifest is gone.
+
+**Still true:** an APK already installed with one of the old throwaway keys can
+only be replaced by uninstalling it once. Every build from this commit on shares
+the fallback identity, so those update each other normally.

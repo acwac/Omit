@@ -104,7 +104,7 @@ class OmitVpnService : VpnService() {
         Thread(r, "omit-system-resolver").apply { isDaemon = true }
     }
 
-    // 2048-entry RAM DNS cache drastically cuts repeated radio wakeups.
+    // RAM DNS cache: drastically cuts repeated radio wakeups.
     // Sized by bytes, not entry count: a few hundred cached responses would
     // otherwise be able to hold megabytes of heap on a low-RAM phone.
     private val dnsCache = object : LruCache<String, CachedDnsEntry>(DNS_CACHE_BYTES) {

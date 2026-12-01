@@ -68,6 +68,19 @@ object BurnerManager {
         }
     }
 
+    /**
+     * Cached detail per message id, so a message body is fetched exactly once.
+     * The previous version re-downloaded every listed message - up to 15 extra
+     * HTTPS requests - on every single poll, which is why the burn rate looked
+     * like a runaway sync. Entries are dropped when the inbox rotates.
+     */
+    private val detailCache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > 64
+    }
+
+    private fun otpFrom(text: String): String = OTP_REGEX.find(text)?.value ?: ""
+
     fun fetchEmailInbox(ctx: Context): JSONArray {
         val prefs = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         val jwt = prefs.getString("mail_jwt", "") ?: ""
@@ -77,25 +90,43 @@ object BurnerManager {
             if (jwt.isNotBlank()) {
                 val raw = JSONObject(httpGet("https://api.mail.tm/messages", jwt))
                 val arr = raw.optJSONArray("hydra:member") ?: JSONArray()
+                val seen = HashSet<String>()
                 for (i in 0 until minOf(arr.length(), 15)) {
                     val m = arr.getJSONObject(i)
                     val id = m.optString("id", "")
                     val subj = m.optString("subject", "")
                     val intro = m.optString("intro", "")
-                    var fullText = "$subj $intro"
-                    if (id.isNotBlank()) {
-                        try {
-                            val detail = JSONObject(httpGet("https://api.mail.tm/messages/$id", jwt))
-                            fullText = "$fullText ${detail.optString("text", "")}"
-                        } catch (_: Throwable) {}
+                    if (id.isNotBlank()) seen.add(id)
+
+                    // A body is only worth downloading once: reuse the OTP we
+                    // already extracted, and only fetch when we have no entry.
+                    val cached: String?
+                    synchronized(detailCache) { cached = detailCache[id] }
+                    val otp = when {
+                        cached != null -> cached
+                        id.isBlank() -> otpFrom("$subj $intro")
+                        else -> {
+                            var fullText = "$subj $intro"
+                            try {
+                                val detail = JSONObject(httpGet("https://api.mail.tm/messages/$id", jwt))
+                                fullText = "$fullText ${detail.optString("text", "")}"
+                            } catch (_: Throwable) {}
+                            val found = otpFrom(fullText)
+                            synchronized(detailCache) { detailCache[id] = found }
+                            found
+                        }
                     }
-                    val otp = OTP_REGEX.find(fullText)?.value ?: ""
                     out.put(JSONObject()
                         .put("id", id)
                         .put("from", m.optJSONObject("from")?.optString("address", "Unknown") ?: "Unknown")
                         .put("subject", subj)
                         .put("intro", intro)
                         .put("otp", otp))
+                }
+                // Forget messages that dropped out of the inbox so the map cannot
+                // grow without bound over a long session.
+                synchronized(detailCache) {
+                    detailCache.keys.retainAll(seen)
                 }
             } else if (gmSid.isNotBlank()) {
                 val raw = JSONObject(httpGet("https://api.guerrillamail.com/ajax.php?f=check_email&seq=0&sid_token=$gmSid"))
@@ -104,13 +135,12 @@ object BurnerManager {
                     val m = arr.getJSONObject(i)
                     val subj = m.optString("mail_subject", "")
                     val intro = m.optString("mail_excerpt", "")
-                    val otp = OTP_REGEX.find("$subj $intro")?.value ?: ""
                     out.put(JSONObject()
                         .put("id", m.optString("mail_id", "$i"))
                         .put("from", m.optString("mail_from", "Unknown"))
                         .put("subject", subj)
                         .put("intro", intro)
-                        .put("otp", otp))
+                        .put("otp", otpFrom("$subj $intro")))
                 }
             }
         } catch (_: Throwable) {}

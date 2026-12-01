@@ -60,7 +60,14 @@ object OmitPrefs {
         private set
     @Volatile var startOnBoot: Boolean = true
         private set
-    @Volatile var liveLogEnabled: Boolean = true
+    /**
+     * Off by default: the VPN service runs 24/7, so an always-on activity log
+     * means allocating an entry and timestamping every DNS query even when the
+     * app has been closed for hours. The counters (total/blocked/cached) are
+     * plain numbers and stay accurate either way, so nothing user-visible is
+     * lost - the per-query list simply starts recording when asked to.
+     */
+    @Volatile var liveLogEnabled: Boolean = false
         private set
 
     @Volatile var darkMode: Boolean = true
@@ -120,7 +127,7 @@ object OmitPrefs {
             blockDohCanary = prefs.getBoolean("block_doh_canary", true)
             captivePortalFallback = prefs.getBoolean("captive_portal_fallback", true)
             startOnBoot = prefs.getBoolean("start_on_boot", true)
-            liveLogEnabled = prefs.getBoolean("live_log_enabled", true)
+            liveLogEnabled = prefs.getBoolean("live_log_enabled", false)
 
             val sysDark = (appCtx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             darkMode = prefs.getBoolean("dark_mode", true)

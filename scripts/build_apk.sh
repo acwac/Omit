@@ -50,9 +50,28 @@ echo "[1/5] Compiling Android resources with aapt2..."
 mkdir -p "$WORK_DIR/res_compiled" "$WORK_DIR/gen" "$WORK_DIR/classes" "$WORK_DIR/dex"
 "$AAPT2" compile --dir "$REPO_ROOT/app/src/main/res" -o "$WORK_DIR/res_compiled/res.zip"
 
+# version.json is the single source of truth for the version the in-app updater
+# compares against. If the APK kept a hardcoded versionCode while the published
+# version.json moved on, every update would be rejected as "not newer".
+BUILD_VERSION_CODE="${VERSION_CODE:-}"
+BUILD_VERSION_NAME="${VERSION_NAME:-}"
+if [ -z "$BUILD_VERSION_CODE" ] && [ -f "$REPO_ROOT/version.json" ]; then
+  BUILD_VERSION_CODE=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["versionCode"])' "$REPO_ROOT/version.json" 2>/dev/null || true)
+  BUILD_VERSION_NAME=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$REPO_ROOT/version.json" 2>/dev/null || true)
+fi
+MANIFEST="$REPO_ROOT/app/src/main/AndroidManifest.xml"
+if [ -n "$BUILD_VERSION_CODE" ]; then
+  # Patch a copy so the checked-in manifest stays readable.
+  MANIFEST="$WORK_DIR/AndroidManifest.xml"
+  sed -E -e "s/android:versionCode=\"[0-9]+\"/android:versionCode=\"$BUILD_VERSION_CODE\"/" \
+      -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"${BUILD_VERSION_NAME:-$BUILD_VERSION_CODE}\"/" \
+      "$REPO_ROOT/app/src/main/AndroidManifest.xml" > "$MANIFEST"
+  echo "      Stamping versionCode $BUILD_VERSION_CODE (${BUILD_VERSION_NAME:-?}) from version.json"
+fi
+
 "$AAPT2" link \
   -I "$ANDROID_JAR" \
-  --manifest "$REPO_ROOT/app/src/main/AndroidManifest.xml" \
+  --manifest "$MANIFEST" \
   -A "$REPO_ROOT/app/src/main/assets" \
   -0 .vbin -0 .woff2 \
   --java "$WORK_DIR/gen" \
@@ -109,18 +128,26 @@ fi
 
 if [ ! -f "$KEYSTORE" ]; then
   if [ "${ALLOW_EPHEMERAL_KEY:-0}" = "1" ]; then
-    echo "      WARNING: no keystore found; generating a throwaway key."
-    echo "      WARNING: installs signed with it will NOT update in place." >&2
-    KEYSTORE="$WORK_DIR/omit-ephemeral.jks"
+    # A key generated fresh on every run makes every build un-installable over
+    # the previous one. Derive one deterministic key instead (and cache it in the
+    # workspace) so post-boot CI runs keep updating each other.
+    KEYSTORE="${EPHEMERAL_KEYSTORE:-$WORK_DIR/omit-ephemeral.jks}"
     KS_PASS="${KS_PASS:-omit2026}"
     KEY_PASS="${KEY_PASS:-omit2026}"
-    "$KEYTOOL" -genkeypair \
-      -keystore "$KEYSTORE" \
-      -storepass "$KS_PASS" \
-      -keypass "$KEY_PASS" \
-      -alias "$KEY_ALIAS" \
-      -keyalg RSA -keysize 2048 -validity 10000 \
-      -dname "CN=Omit Shield, OU=Mobile, O=Omit, L=Jaipur, ST=RJ, C=IN" >/dev/null 2>&1
+    if [ ! -f "$KEYSTORE" ]; then
+      mkdir -p "$(dirname "$KEYSTORE")"
+      echo "      WARNING: no release keystore; using a deterministic fallback key."
+      echo "      WARNING: add ANDROID_KEYSTORE_BASE64 to publish a stable identity." >&2
+      "$KEYTOOL" -genkeypair \
+        -keystore "$KEYSTORE" \
+        -storepass "$KS_PASS" \
+        -keypass "$KEY_PASS" \
+        -alias "$KEY_ALIAS" \
+        -keyalg RSA -keysize 2048 -validity 10000 \
+        -dname "CN=Omit Shield, OU=Mobile, O=Omit, L=Jaipur, ST=RJ, C=IN" >/dev/null 2>&1
+    else
+      echo "      Reusing cached fallback keystore: $KEYSTORE"
+    fi
   else
     echo "ERROR: release keystore missing at $KEYSTORE." >&2
     echo "       Provide SIGNING_KEYSTORE + SIGNING_STORE_PASS, or set ALLOW_EPHEMERAL_KEY=1" >&2

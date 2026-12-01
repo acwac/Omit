@@ -350,15 +350,29 @@ class OmitJsBridge(
         return app.omit.shield.net.BurnerManager.getOrCreateEmail(activity, forceNew).toString()
     }
 
+    /**
+     * One inbox sync at a time. A poll that arrives while the previous one is
+     * still running is dropped rather than queued: on a slow connection that
+     * used to build a backlog of overlapping downloads.
+     */
+    private val burnerSyncBusy = AtomicBoolean(false)
+
     @JavascriptInterface
     fun fetchBurnerEmailAsync(forceNew: Boolean) {
+        if (!burnerSyncBusy.compareAndSet(false, true)) return
         bgPool.execute {
-            val emailObj = app.omit.shield.net.BurnerManager.getOrCreateEmail(activity, forceNew)
-            val inboxArr = app.omit.shield.net.BurnerManager.fetchEmailInbox(activity)
-            val payload = JSONObject().put("type", "email").put("email", emailObj).put("inbox", inboxArr).toString()
-            val escaped = JSONObject.quote(payload)
-            activity.runOnUiThread {
-                activity.evalJs("window.__onBurnerData && window.__onBurnerData($escaped)")
+            try {
+                val emailObj = app.omit.shield.net.BurnerManager.getOrCreateEmail(activity, forceNew)
+                val inboxArr = app.omit.shield.net.BurnerManager.fetchEmailInbox(activity)
+                val payload = JSONObject().put("type", "email").put("email", emailObj).put("inbox", inboxArr).toString()
+                val escaped = JSONObject.quote(payload)
+                activity.runOnUiThread {
+                    activity.evalJs("window.__onBurnerData && window.__onBurnerData($escaped)")
+                }
+            } catch (_: Throwable) {
+                // Never leave the guard stuck on a failed sync.
+            } finally {
+                burnerSyncBusy.set(false)
             }
         }
     }

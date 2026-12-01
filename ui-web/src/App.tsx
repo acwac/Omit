@@ -2254,6 +2254,7 @@ function BurnerScreen({ onToast }: { onToast: (msg: string) => void }) {
 
   const onToastRef = useRef(onToast);
   onToastRef.current = onToast;
+  const busyRef = useRef(false);
 
   const copyText = (txt: string, label: string) => {
     if (!txt) return;
@@ -2270,9 +2271,11 @@ function BurnerScreen({ onToast }: { onToast: (msg: string) => void }) {
           if (data.email?.address) setEmailAddr(data.email.address);
           else if (data.email?.error) onToastRef.current(data.email.error);
           if (Array.isArray(data.inbox)) setEmailMsgs(data.inbox);
+          busyRef.current = false;
           setLoading(false);
         }
       } catch {
+        busyRef.current = false;
         setLoading(false);
       }
     };
@@ -2288,6 +2291,9 @@ function BurnerScreen({ onToast }: { onToast: (msg: string) => void }) {
 
   const loadEmail = (forceNew = false) => {
     const bridge = androidBridge();
+    // Three taps used to queue three full syncs; one at a time is plenty.
+    if (busyRef.current) return;
+    busyRef.current = true;
     setLoading(true);
     if (bridge?.fetchBurnerEmailAsync) {
       bridge.fetchBurnerEmailAsync(forceNew);
@@ -2306,6 +2312,7 @@ function BurnerScreen({ onToast }: { onToast: (msg: string) => void }) {
         } catch {
           onToastRef.current("Could not reach the burner email provider");
         } finally {
+          busyRef.current = false;
           setLoading(false);
         }
       })();
@@ -2316,6 +2323,7 @@ function BurnerScreen({ onToast }: { onToast: (msg: string) => void }) {
       if (res.address) setEmailAddr(res.address);
       else if (res.error) onToast(res.error);
       setEmailMsgs(nativeGetBurnerInbox());
+      busyRef.current = false;
       setLoading(false);
     }, 20);
   };
@@ -2323,9 +2331,30 @@ function BurnerScreen({ onToast }: { onToast: (msg: string) => void }) {
   useEffect(() => {
     // Windows reads the same providers directly over HTTPS (CSP allows them).
     if (!isAndroidRuntime() && !isWindowsRuntime()) return;
-    if (!emailAddr) loadEmail(false);
-    const timer = window.setInterval(() => loadEmail(false), 6000);
-    return () => window.clearInterval(timer);
+    // Nothing here is worth waking the radio for when the screen is off or the
+    // app is in the background, so the timer only exists while visible.
+    let timer: number | undefined;
+    const stop = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const sync = () => {
+      if (document.visibilityState === "visible") {
+        if (timer === undefined) timer = window.setInterval(() => loadEmail(false), 6000);
+      } else {
+        stop();
+        setLoading(false);
+      }
+    };
+    if (document.visibilityState === "visible" && !emailAddr) loadEmail(false);
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", sync);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
