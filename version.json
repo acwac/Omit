@@ -5,7 +5,7 @@
   "releasedAt": "2026-12-01",
   "androidApkUrl": "https://acwac.github.io/Omit/downloads/Omit.apk",
   "otaUrl": "https://acwac.github.io/Omit/downloads/ota-ui.zip",
-  "otaSha256": "50c6e847cb5988994e5cb80237e4dc2648f56fc42b8c7cd8007faa4c3b294f1c",
+  "otaSha256": "5b77adc9bf46af644698d23e232f8358df62702a2f650855b11bbc6ae02e8968",
   "otaCode": 251,
   "windowsExeUrl": "https://acwac.github.io/Omit/downloads/Omit-Windows.exe",
   "notes": "Omit 2.5.1: no background burner polling or wake locks, DNS connections reused instead of re-handshaked per lookup, smaller in-RAM cache, and updates that install over an existing copy."
