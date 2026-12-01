@@ -466,3 +466,41 @@ proven from the published artifacts:
 **Still true:** an APK already installed with one of the old throwaway keys can
 only be replaced by uninstalling it once. Every build from this commit on shares
 the fallback identity, so those update each other normally.
+
+## Release signing is live (2.5.1)
+
+The five repository secrets are set and `REQUIRE_STABLE_SIGNING=1` is now a
+workflow-level env var (it was documented but never defined, so the guard could
+never fire). Non-PR runs refuse to build without `ANDROID_KEYSTORE_BASE64`.
+
+**The published APK is signed with the permanent key:**
+
+```
+26:1D:03:72:01:14:64:8D:74:4A:13:92:FD:07:7D:74:F0:93:C6:16:5D:14:5B:00:55:EA:49:01:B0:EE:9F:9F
+```
+
+which matches `RELEASE_CERT_SHA256`. The publish job enforces that match, so a
+wrong identity can never reach `downloads/Omit.apk`.
+
+**What must be backed up:** `signing/omit-release.jks` (gitignored) and its
+password. Nothing else is irreplaceable - `version.json`, the base64 blob and
+the fingerprint all derive from that file. Losing it forces every user to
+uninstall before they can update again.
+
+**Two hazards fixed while wiring this up:**
+
+* `secrets.ANDROID_KEYSTORE_BASE64` was read inside a step that also defined
+  that variable, so it was always empty and the fallback cache always ran. It is
+  now a job-level `env:` comparison (`secrets` is illegal in a step `if:` and
+  makes GitHub reject the whole workflow - that produced a zero-job run).
+* A leftover fallback keystore in the workspace would have been picked up
+  *before* the restored secret. The build now deletes both candidate paths when
+  the real secret is present, so the permanent key always wins.
+
+**Credential hygiene:** the real keystore password is no longer in this repo
+(it was in `RELEASE_SIGNING.md`). The local fallback key uses its own disposable
+password and rebuilds itself if an old one does not open.
+
+**One-time user action:** installs signed with the older throwaway keys cannot
+be updated in place - uninstall once, install the current APK, and every later
+release updates normally.
