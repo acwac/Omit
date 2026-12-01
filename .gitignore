@@ -29,3 +29,6 @@ Thumbs.db
 # Release keystores are injected from CI secrets, never committed
 signing/*.jks
 signing/*.keystore
+
+# Local-only secret export; never commit this.
+signing/KEYSTORE_BASE64.txt

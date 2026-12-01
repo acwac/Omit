@@ -16,10 +16,29 @@ A permanent keypair was generated for this project and is **not** committed
 | `ANDROID_KEYSTORE_PASSWORD` | `omit2026` |
 | `ANDROID_KEY_PASSWORD` | `omit2026` |
 | `ANDROID_KEY_ALIAS` | `omit` |
-| `RELEASE_CERT_SHA256` | `261D03720114648D744A1392FD077D74F093C6165D145B0055EA4901B0EE9F9F` |
+| `RELEASE_CERT_SHA256` | `26:1D:03:72:01:14:64:8D:74:4A:13:92:FD:07:7D:74:F0:93:C6:16:5D:14:5B:00:55:EA:49:01:B0:EE:9F:9F` |
 
 Certificate subject is `CN=Omit Shield, OU=Mobile, O=Omit, L=Jaipur, ST=RJ, C=IN`,
 valid until 2054.
+
+> The fingerprint **must keep its colons**. The publish job extracts it with
+> `openssl x509 -fingerprint -sha256`, which prints colon-separated hex, and
+> compares the two strings exactly. A colon-free value fails the build with
+> `::error title=Signing identity changed::`.
+
+## Checking the five values locally
+
+```bash
+# The base64 blob (must be one line, no wrapping)
+base64 -w0 signing/omit-release.jks
+
+# Passwords and alias used by the key as shipped
+keytool -list -v -keystore signing/omit-release.jks -storepass omit2026 -alias omit
+
+# The exact fingerprint string to paste into RELEASE_CERT_SHA256
+keytool -list -v -keystore signing/omit-release.jks -storepass omit2026 \
+  -alias omit | grep 'SHA256:' | sed 's/.*SHA256: //'
+```
 
 Without these secrets the build still succeeds (useful for pull requests) but logs
 a warning, and the publish job prints `::warning title=No pinned certificate::`.
