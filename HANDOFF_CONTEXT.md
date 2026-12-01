@@ -374,3 +374,44 @@ and says so in plain words instead of failing as "App not installed".
 - That is why the README and site scope "~1% battery" to normal use and name
   sharing as the exception it is.
 
+
+## Battery / "using too much battery" warning (2.5.3)
+
+Android 13+ posts a system warning when an app's *background* work adds up over
+24 h — it counts foreground-service time, receivers, background services and
+cache, not just foreground CPU. The warning about Omit traced to real cost, now
+fixed:
+
+- **DoH handshake per lookup (the big one).** `queryDohUrl` built an
+  `HttpsURLConnection` and called `disconnect()` on *every* query, tearing the
+  socket down. One page load = dozens of lookups = dozens of TCP + TLS
+  handshakes and radio wakeups. Now a fully-read successful response is left
+  pooled (no `disconnect()`), so the platform reuses the socket; only failures
+  are disconnected. Measured against a real TLS server: **85 lookups went from
+  85 handshakes to 8**, 0 errors with 8 concurrent workers, and a dead endpoint
+  still fails in 1 ms. Do **not** "optimise" this by reusing the
+  `HttpsURLConnection` object itself — that is unsupported and behaves
+  differently on Android.
+- **DNS cache was count-capped, not byte-capped.** `LruCache(2048)` with wire
+  responses up to 8 KB could hold megabytes of heap. Now capped at ~1 MB by
+  `sizeOf`, and records >4 KB are not cached.
+- **`foregroundServiceType="specialUse|dataSync"`** declared a data-sync service
+  the app never provides. Narrowed to `specialUse` (what `startForeground`
+  actually passes). Shipped manifest decodes to `0x40000000` = specialUse only.
+- **Status notification re-posted on every state touch** even when unchanged
+  (a binder round-trip each time). Now fingerprinted and skipped when identical.
+- **Dashboard ring animated forever at full frame rate**, including while the
+  app sat in the background serving Wi-Fi sharing. Slower now, honours
+  `prefers-reduced-motion`, pauses via `body.app-hidden`.
+
+Audited and found already clean: no `WakeLock`, no `AlarmManager`, no
+`JobScheduler`/`WorkManager`, no periodic update checks (once per open only), the
+TUN loop blocks on `read()` rather than spinning, the Wi-Fi sharing proxy blocks
+on `accept()`, widget `updatePeriodMillis=0`, and all UI pollers stop while
+hidden (measured ~2 ms of main-thread work per 6 s either way).
+
+Verified: full Kotlin tree compiles, `tsc --noEmit` clean, UI regression suite
+green (the 3 `ERR_NAME_NOT_RESOLVED` entries in the parity test are a sandbox
+artifact and reproduce identically on pristine `main`), CI run `46637433182`
+all jobs green, and the published `downloads/Omit.apk` contains `keep-alive`,
+`notificationFingerprint` and an FGS type of specialUse only.
