@@ -296,6 +296,23 @@ main {
   animation-play-state: paused;
 }
 
+/* A decorative ring must not keep the GPU awake for the whole session, and
+   certainly not while the app sits in the background serving Wi-Fi sharing. */
+.shield-card.protected .shield-ring::before {
+  animation-duration: 56s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shield-ring::before {
+    animation: none;
+  }
+}
+
+body.app-hidden .shield-ring::before,
+body.app-hidden .omit-spinner {
+  animation-play-state: paused;
+}
+
 .shield-ring > span {
   width: 94px;
   height: 94px;

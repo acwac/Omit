@@ -159,8 +159,22 @@ class DohClient(private val vpnService: VpnService?) {
         return null
     }
 
+    /**
+     * One request, with the underlying socket left available for reuse.
+     *
+     * The old code called disconnect() on every lookup, which tears the socket
+     * down. A phone loading a page resolves dozens of names, so that meant dozens
+     * of TCP + TLS handshakes - the single most expensive thing Omit did (radio
+     * wakeups, CPU, battery). Leaving the stream fully consumed and NOT
+     * disconnecting lets the platform's connection pool hand the same socket to
+     * the next request, which is the documented way to get keep-alive.
+     *
+     * We deliberately do not reuse the HttpsURLConnection object itself: that is
+     * unsupported and behaves differently on Android's implementation.
+     */
     private fun queryDohUrl(endpointUrl: String, queryWire: ByteArray): ByteArray? {
         var conn: HttpsURLConnection? = null
+        var reusable = false
         return try {
             val url = URL(endpointUrl)
             conn = (url.openConnection() as HttpsURLConnection).apply {
@@ -175,6 +189,8 @@ class DohClient(private val vpnService: VpnService?) {
                 setRequestProperty("Content-Type", "application/dns-message")
                 setRequestProperty("Accept", "application/dns-message")
                 setRequestProperty("User-Agent", "Omit-Android/2.5")
+                // Ask the server to hold the TLS session open between lookups.
+                setRequestProperty("Connection", "keep-alive")
                 setFixedLengthStreamingMode(queryWire.size)
             }
             conn.outputStream.use { out ->
@@ -195,6 +211,7 @@ class DohClient(private val vpnService: VpnService?) {
                     }
                 }
                 val bytes = baos.toByteArray()
+                reusable = bytes.size >= 12
                 if (bytes.size >= 12) bytes else null
             } else {
                 null
@@ -202,7 +219,9 @@ class DohClient(private val vpnService: VpnService?) {
         } catch (_: Throwable) {
             null
         } finally {
-            try { conn?.disconnect() } catch (_: Throwable) {}
+            // Only a fully read, successful response may go back to the pool.
+            // Anything else is closed so a half-dead socket is never reused.
+            if (!reusable) try { conn?.disconnect() } catch (_: Throwable) {}
         }
     }
 

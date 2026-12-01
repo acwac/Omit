@@ -498,6 +498,17 @@ export default function App() {
     setSpyStats(readSpyStats());
   }, [tab]);
 
+  // Tell CSS when the app is in the background so decorative animation stops
+  // instead of repainting off-screen (the activity stays alive while sharing).
+  useEffect(() => {
+    const apply = () => {
+      document.body.classList.toggle("app-hidden", document.visibilityState !== "visible");
+    };
+    apply();
+    document.addEventListener("visibilitychange", apply);
+    return () => document.removeEventListener("visibilitychange", apply);
+  }, []);
+
   // Once-per-open update check (Android + browser). Zero background wakeups.
   useEffect(() => {
     let cancelled = false;

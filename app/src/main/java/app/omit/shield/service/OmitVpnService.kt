@@ -47,6 +47,9 @@ class OmitVpnService : VpnService() {
         const val ACTION_RESUME = "app.omit.shield.RESUME"
         private const val CHANNEL_ID = "omit_quiet_status_v2"
         private const val NOTIF_ID = 1042
+        /** Hard ceiling on the in-RAM DNS cache (~1 MB). */
+        private const val DNS_CACHE_BYTES = 1024 * 1024
+        private const val MAX_CACHED_ENTRY_BYTES = 4096
 
         // Virtual tunnel addresses. All DNS traffic to these is intercepted by the TUN.
         const val TUN_IPV4_GATEWAY = "10.215.173.1"
@@ -101,8 +104,13 @@ class OmitVpnService : VpnService() {
         Thread(r, "omit-system-resolver").apply { isDaemon = true }
     }
 
-    // 2048-entry RAM DNS cache drastically cuts repeated radio wakeups
-    private val dnsCache = object : LruCache<String, CachedDnsEntry>(2048) {}
+    // 2048-entry RAM DNS cache drastically cuts repeated radio wakeups.
+    // Sized by bytes, not entry count: a few hundred cached responses would
+    // otherwise be able to hold megabytes of heap on a low-RAM phone.
+    private val dnsCache = object : LruCache<String, CachedDnsEntry>(DNS_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: CachedDnsEntry): Int =
+            value.wire.size + key.length * 2
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -538,8 +546,12 @@ class OmitVpnService : VpnService() {
         val ttlSec = (inspection?.minTtlSec ?: 300).coerceIn(180, 3600)
         // Never cache a fallback answer for long: a captive portal can answer with junk.
         val effectiveTtl = if (usedRecursive) 60 else ttlSec
-        synchronized(dnsCache) {
-            dnsCache.put(cacheKey, CachedDnsEntry(finalWire, System.currentTimeMillis() + effectiveTtl * 1000L))
+        // Oversized answers (rare multi-KB records) are not worth a permanent
+        // slot each; they would evict dozens of ordinary entries.
+        if (finalWire.size <= MAX_CACHED_ENTRY_BYTES) {
+            synchronized(dnsCache) {
+                dnsCache.put(cacheKey, CachedDnsEntry(finalWire, System.currentTimeMillis() + effectiveTtl * 1000L))
+            }
         }
 
         OmitPrefs.recordQuery(
@@ -665,6 +677,7 @@ class OmitVpnService : VpnService() {
         try {
             ensureNotificationChannel()
             val notif = buildNotification()
+            lastNotifFingerprint = notificationFingerprint()
             if (Build.VERSION.SDK_INT >= 34) {
                 try {
                     startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -677,12 +690,27 @@ class OmitVpnService : VpnService() {
         } catch (_: Throwable) {}
     }
 
+    private var lastNotifFingerprint: String? = null
+
     private fun updateForegroundNotification() {
         try {
             ensureNotificationChannel()
+            // Re-posting an identical notification is pure waste: it re-runs the
+            // NotificationManager binder call for every state touch. The pause
+            // countdown is the only thing that changes second to second, so key
+            // the check on exactly what is rendered.
+            val fingerprint = notificationFingerprint()
+            if (fingerprint == lastNotifFingerprint) return
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(NOTIF_ID, buildNotification())
+            lastNotifFingerprint = fingerprint
         } catch (_: Throwable) {}
+    }
+
+    private fun notificationFingerprint(): String {
+        val rem = computePauseRemainingSec()
+        return "$rem|${OmitPrefs.offlineGameMode && OmitPrefs.offlineGamePackages.isNotEmpty()}|" +
+            "${OmitPrefs.activeCategoryMask.get()}|${OmitPrefs.upstreamId}"
     }
 
     private fun ensureNotificationChannel() {
