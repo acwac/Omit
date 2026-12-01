@@ -11,6 +11,13 @@ on:
 permissions:
   contents: write
 
+env:
+  # Refuse to publish a build that is not signed with the permanent release key.
+  # Every install shares one signing identity, so an unsigned fallback would make
+  # the release un-updatable for everyone. Pull requests are exempt because fork
+  # builds never receive repository secrets.
+  REQUIRE_STABLE_SIGNING: "1"
+
 jobs:
   build-android:
     runs-on: ubuntu-24.04
@@ -57,7 +64,7 @@ jobs:
       # signed with a different identity and cannot update the previous one.
       # Drop these two steps once ANDROID_KEYSTORE_BASE64 exists.
       - name: Restore fallback signing key
-        if: ${{ env.SIGNING_KEYSTORE_BASE64 == '' }}
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 == '' }}
         uses: actions/cache/restore@v4
         with:
           path: signing/.omit-fallback.jks
@@ -73,25 +80,30 @@ jobs:
           chmod +x scripts/build_apk.sh
           mkdir -p dist-release
           # A throwaway key produces an APK that no existing install can update.
-          # Once the stable key is in place, set REQUIRE_STABLE_SIGNING=1 in this
-          # file so publishing is blocked if the secret ever goes missing again.
+          # REQUIRE_STABLE_SIGNING (workflow env, above) blocks that on any
+          # non-PR run, so a lost secret fails loudly instead of shipping.
           if [ -z "$SIGNING_KEYSTORE_BASE64" ]; then
             export ALLOW_EPHEMERAL_KEY=1
             echo "::warning title=Unsigned identity::No ANDROID_KEYSTORE_BASE64 secret; this APK cannot update an existing install."
-            if [ "${REQUIRE_STABLE_SIGNING:-0}" = "1" ] && [ "${{ github.event_name }}" = "push" ]; then
+            if [ "$REQUIRE_STABLE_SIGNING" = "1" ] && [ "${{ github.event_name }}" != "pull_request" ]; then
               echo "::error title=Refusing to publish::Add ANDROID_KEYSTORE_BASE64 and RELEASE_CERT_SHA256 so every install shares one signing key. Without them no release can be updated in place."
               exit 1
             fi
           fi
-          # Without the secret, reuse one fallback key across runs instead of
-          # minting a new identity every build (which makes every release
-          # un-installable over the previous one).
-          export EPHEMERAL_KEYSTORE="$PWD/signing/.omit-fallback.jks"
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            # The real key must win. A fallback left in the workspace would
+            # otherwise be picked up first and silently re-sign releases.
+            rm -f signing/omit-release.jks signing/.omit-fallback.jks
+          else
+            # No secret: reuse one fallback key across runs instead of minting a
+            # new identity every build. Blocked above unless this is a PR.
+            export EPHEMERAL_KEYSTORE="$PWD/signing/.omit-fallback.jks"
+          fi
           ANDROID_SDK_ROOT="$ANDROID_HOME" KOTLIN_HOME="/opt/kotlin" ./scripts/build_apk.sh ./dist-release/Omit.apk
 
 
       - name: Save fallback signing key
-        if: ${{ env.SIGNING_KEYSTORE_BASE64 == '' }}
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 == '' }}
         uses: actions/cache/save@v4
         with:
           path: signing/.omit-fallback.jks
