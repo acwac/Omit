@@ -5,7 +5,7 @@
   "releasedAt": "2026-11-28",
   "androidApkUrl": "https://acwac.github.io/Omit/downloads/Omit.apk",
   "otaUrl": "https://acwac.github.io/Omit/downloads/ota-ui.zip",
-  "otaSha256": "a687ba0ef6b3cabb27dbeb4c24c6e9218525a884bd1b56ef6c438f6fe2c34d86",
+  "otaSha256": "50c6e847cb5988994e5cb80237e4dc2648f56fc42b8c7cd8007faa4c3b294f1c",
   "otaCode": 250,
   "windowsExeUrl": "https://acwac.github.io/Omit/downloads/Omit-Windows.exe",
   "notes": "Omit 2.5.0: full rebrand from Vellum, Android TV layout polish, Windows desktop fixes, faster encrypted DNS with automatic recovery, and a smarter in-app updater."
